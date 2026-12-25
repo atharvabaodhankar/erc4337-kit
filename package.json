@@ -42,6 +42,7 @@
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
+    "test": "tsup && node test-v0.6.js && node test-userop.js",
     "prepublishOnly": "npm run build"
   },
   "peerDependencies": {

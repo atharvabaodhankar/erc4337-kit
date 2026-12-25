@@ -19,8 +19,9 @@
  * @param {object} options.chain          — viem chain object (e.g. polygonAmoy)
  * @param {string} options.rpcUrl         — Alchemy/Infura RPC URL
  * @param {string} [options.pimlicoApiKey] — Pimlico API key (required for write hooks)
+ * @param {string} [options.sponsorshipPolicyId] — Pimlico sponsorship policy ID (sp_...)
  *
- * @returns {object} { chain, rpcUrl, pimlicoApiKey }
+ * @returns {object} { chain, rpcUrl, pimlicoApiKey, ... }
  *
  * @example
  * // config.js — define once, import everywhere
@@ -49,6 +50,7 @@ export function createERC4337Config({
   paymaster = 'pimlico',
   bundlerUrl = null,
   paymasterUrl = null,
+  sponsorshipPolicyId = null,
 }) {
   if (!chain) {
     throw new Error('[erc4337-kit] createERC4337Config: `chain` is required')
@@ -67,5 +69,6 @@ export function createERC4337Config({
     ...(biconomyApiKey ? { biconomyApiKey } : {}),
     ...(bundlerUrl ? { bundlerUrl } : {}),
     ...(paymasterUrl ? { paymasterUrl } : {}),
+    ...(sponsorshipPolicyId ? { sponsorshipPolicyId } : {}),
   }
 }

@@ -19,6 +19,8 @@ function parseDuration(value) {
   return n * units[unit]
 }
 
+let warned = false
+
 // -----------------------------------------------------------------
 // createSessionKey (utility — not a hook)
 // -----------------------------------------------------------------
@@ -27,21 +29,20 @@ function parseDuration(value) {
  * createSessionKey
  *
  * Generates an ephemeral keypair and stores it in localStorage with an expiry.
- * The session key acts as a temporary signer — useful for:
- * - Games (avoid re-prompting users for every action)
- * - AI agents (autonomous signing within a time window)
- * - Long-running background tasks
+ *
+ * ⚠️ EXPERIMENTAL — THIS KEY CANNOT SIGN FOR THE SMART ACCOUNT.
+ * The kit uses SimpleSmartAccount, which accepts signatures from its single
+ * owner only. Nothing on-chain authorizes this key, so a UserOperation signed
+ * with it is rejected, and the expiry is not enforced on-chain either. It is
+ * only useful as a standalone keypair (e.g. for off-chain signatures).
  *
  * ⚠️ NOTE ON SECURITY: The private key is stored in localStorage.
  * This is acceptable for low-value, time-limited, testnet use cases.
  * For high-value production applications, consider using a secure enclave
  * or upgrading to a Kernel account with native session key support.
  *
- * ⚠️ NOTE ON ACCOUNT TYPE: True ERC-4337 session keys (with contract-level
- * permission scoping) require a Kernel or Safe smart account. SimpleSmartAccount
- * does not support native session keys. This implementation provides a temporary
- * EOA keypair that can be used as a session signer, but cannot restrict which
- * contracts it can call at the account level.
+ * Real session keys need a modular account (Kernel or Safe) with a permission
+ * module. Switching account type changes every user's smart account address.
  *
  * @param {object} options
  * @param {string}          options.smartAccountAddress — scopes the session to one account
@@ -72,6 +73,13 @@ function parseDuration(value) {
 export async function createSessionKey({ smartAccountAddress, expiresIn, label = 'session' }) {
   if (!smartAccountAddress) {
     throw new Error('[erc4337-kit] createSessionKey: smartAccountAddress is required')
+  }
+
+  if (!warned) {
+    warned = true
+    console.warn(
+      '[erc4337-kit] createSessionKey: this key is not authorized on the smart account and cannot sign UserOperations. See the README.'
+    )
   }
 
   const durationMs = parseDuration(expiresIn)
@@ -120,6 +128,7 @@ export async function createSessionKey({ smartAccountAddress, expiresIn, label =
  * useSessionKey
  *
  * React hook for managing session keys.
+ * ⚠️ These keys cannot sign for the smart account — see createSessionKey.
  * Handles creation, validation, listing, and revocation.
  *
  * @param {object} params

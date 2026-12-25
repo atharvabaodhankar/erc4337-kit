@@ -440,6 +440,8 @@ A full template with events, verification, and submitter indexing is included at
 | `rpcUrl` | `string` | Yes | — | Alchemy / Infura RPC URL |
 | `loginMethods` | `string[]` | No | `['google', 'email']` | Privy login methods |
 | `appearance` | `object` | No | `{ theme: 'light' }` | Privy modal appearance |
+| `sponsorshipPolicyId` | `string` | No | — | Pimlico sponsorship policy (`sp_...`), enforced server-side |
+| `bundlerUrl` / `paymasterUrl` | `string` | No | — | Your own proxy endpoints; when both are set, no Pimlico key is needed in the browser |
 
 ---
 
@@ -497,8 +499,10 @@ A full template with events, verification, and submitter indexing is included at
 | `pending` | `boolean` | True while UserOp is being submitted and mined |
 | `confirmed` | `boolean` | True once tx is successfully mined |
 | `failed` | `boolean` | True if tx reverted or was rejected |
-| `txHash` | `string \| null` | Transaction hash |
-| `receipt` | `TransactionReceipt \| null` | Full receipt after confirmation |
+| `userOpHash` | `string \| null` | UserOperation hash, set once the bundler accepts it |
+| `txHash` | `string \| null` | Transaction hash, set once mined |
+| `receipt` | `TransactionReceipt \| null` | Receipt of the transaction that carried the UserOp |
+| `userOpReceipt` | `UserOperationReceipt \| null` | The UserOp's own receipt (`success`, `actualGasCost`, `logs`) |
 | `error` | `string \| null` | Human-readable error |
 | `reset` | `Function` | Resets all state |
 
@@ -572,7 +576,7 @@ A full template with events, verification, and submitter indexing is included at
 | `value` | `bigint` | No | Native value (default `0n`) |
 | `data` | `string` | No | Raw calldata |
 
-**Returns:** Same shape as `useTransaction` — `{ send, pending, confirmed, failed, txHash, receipt, error, reset }`.
+**Returns:** Same shape as `useTransaction` — `{ send, pending, confirmed, failed, userOpHash, txHash, receipt, userOpReceipt, error, reset }`.
 
 ---
 
@@ -742,13 +746,13 @@ console.log(session.expiresAt)  // Unix ms timestamp
 console.log(session.isValid())  // true/false
 ```
 
-> **Note:** True contract-level session key scoping (restricting which contracts a key can call) requires a Kernel or Safe smart account. `createSessionKey` generates an ephemeral EOA keypair suitable for reducing re-prompts in games and agents.
+> ⚠️ **Experimental: this key cannot sign for the smart account.** The kit uses `SimpleSmartAccount`, which only accepts signatures from its owner. Nothing on-chain authorizes the session key, so UserOperations signed with it are rejected. Real session keys need a Kernel or Safe account with a permission module, and switching account type changes every user's smart account address.
 
 ---
 
 ### `useSessionKey(config)` ✨ v0.4
 
-React hook wrapping `createSessionKey` with lifecycle management.
+React hook wrapping `createSessionKey` with lifecycle management. The same limitation applies: these keys cannot sign for the smart account.
 
 **Config:** `{ smartAccountAddress }`
 
@@ -774,10 +778,12 @@ Creates a policy object for use with `usePaymasterPolicy`.
 const policy = createPaymasterPolicy({
   dailyLimitUSD:      5,                    // max $5 gas sponsored per day
   allowedContracts:   [contractAddress],    // empty = allow all
-  maxGasPerTx:        500_000n,             // gas units (not wei)
+  maxGasPerTx:        500_000n,             // gas units for the call itself (the UserOp's callGasLimit)
   maxTxPerDay:        20,                   // transaction count limit
 })
 ```
+
+> ⚠️ **This is not a security control.** It runs in the user's browser and counts usage in localStorage, so anyone can bypass it. Use it for early, friendly error messages, and enforce real limits as described in [Protecting your gas budget](#protecting-your-gas-budget).
 
 ---
 
@@ -823,7 +829,7 @@ Wraps `smartAccountClient` with policy enforcement. Same `send()` API as `useTra
 |-------|------|-------------|
 | `submit` | `async (args: any[]) => string \| null` | Sends the transaction, returns txHash |
 | `txHash` | `string \| null` | Transaction hash after success |
-| `recordId` | `string \| null` | bytes32 decoded from first event log |
+| `recordId` | `string \| null` | ID from your contract's `RecordStored` event, or the first indexed argument of its first event |
 | `isLoading` | `boolean` | True while submitting |
 | `isSuccess` | `boolean` | True after successful submission |
 | `error` | `string \| null` | Human-readable error |
@@ -990,7 +996,39 @@ One of the calls in your batch likely has wrong arguments or a contract that's r
 
 ---
 
+## Protecting your gas budget
+
+Anything in the browser can be read and changed by the user, including a `VITE_` API key and `usePaymasterPolicy` limits. Before mainnet:
+
+1. **Create a sponsorship policy** in the Pimlico dashboard with spending limits, and pass its ID to the kit. Pimlico checks these limits on every request made with that policy.
+
+```jsx
+<ChainProvider sponsorshipPolicyId="sp_your_policy" /* ...other props */>
+```
+
+2. **Keep the Pimlico key on your server.** Point the kit at your own endpoint and leave `pimlicoApiKey` out. The endpoint should check that the user is signed in, set the policy ID itself, and forward the JSON-RPC request to Pimlico. Without the key on the server, a user can copy it and leave the policy ID out.
+
+```jsx
+<ChainProvider
+  bundlerUrl="https://your-api.example/pimlico"
+  paymasterUrl="https://your-api.example/pimlico"
+  /* ...other props */
+>
+```
+
+---
+
 ## Changelog
+
+### Unreleased
+- 🐛 `useBatchTransaction` now confirms. It was waiting on the UserOp hash as if it were a transaction hash. `txHash` is now the real transaction hash.
+- 🐛 `useTransaction`, `useBatchTransaction`, `usePaymasterPolicy` and `useStoreOnChain` report a failure when the user's call reverts, even though the bundle transaction succeeded.
+- 🐛 `createContractClient().write` now throws when the call reverts on-chain instead of returning a hash.
+- 🐛 `useStoreOnChain` reads `recordId` from your contract's own logs only.
+- 🐛 `maxGasPerTx` is now enforced against `callGasLimit`. The check used to be skipped whenever gas estimation failed.
+- 🐛 `usePaymasterPolicy` counts each UserOp's own cost, including reverted ones.
+- ✨ `sponsorshipPolicyId` for limits enforced by Pimlico, and `userOpHash` / `userOpReceipt` on the transaction hooks.
+- 📝 Session keys are documented as experimental: they cannot sign for the smart account.
 
 ### v0.6.0
 - ✨ **Zero-Config Hooks** (`useWallet`, `useTransaction`, `useBalance`, `useTokenBalance`, `useBatchTransaction`, `useExplorer`, `useContractRead`, `usePaymasterPolicy`, `useUserOperation`) automatically consume configuration, clients, and state from the global React Context.

@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from 'react'
 import { encodeFunctionData } from 'viem'
 import { useERC4337 } from '../providers/ChainProvider.jsx'
 import { parseAAError } from '../utils/errors.js'
+import { sendAndConfirm, revertedError } from '../utils/userOperation.js'
 
 // localStorage key for daily usage tracking
 const USAGE_KEY = (address) => `erc4337kit:policy:${address?.toLowerCase()}`
@@ -17,15 +18,16 @@ const USAGE_KEY = (address) => `erc4337kit:policy:${address?.toLowerCase()}`
  * spending limits, contract allowlists, and per-tx gas caps
  * BEFORE sending to the bundler.
  *
- * This is a client-side guard layer. It does NOT replace server-side
- * Pimlico paymaster policies (which you configure in your Pimlico dashboard)
- * but it catches violations early, saving unnecessary bundler round-trips
- * and providing user-facing error messages.
+ * ⚠️ This is NOT a security control. It runs in the user's browser and counts
+ * usage in localStorage, so anyone can bypass it. It only catches violations
+ * early and gives friendly error messages. To actually cap what you pay for,
+ * create a sponsorship policy in the Pimlico dashboard and pass its ID as
+ * `sponsorshipPolicyId`, and keep your API key behind your own server.
  *
  * @param {object} options
  * @param {number}   [options.dailyLimitUSD]       — max USD value of gas to sponsor per day (approximate)
  * @param {string[]} [options.allowedContracts]    — whitelist of contract addresses (lowercase); empty = allow all
- * @param {bigint}   [options.maxGasPerTx]         — max gas units per single transaction
+ * @param {bigint}   [options.maxGasPerTx]         — max gas units for the call itself (the UserOp's callGasLimit)
  * @param {number}   [options.maxTxPerDay]         — max number of transactions per day
  *
  * @returns {object} policy — pass this to usePaymasterPolicy()
@@ -82,8 +84,10 @@ export function createPaymasterPolicy({
  *   pending,
  *   confirmed,
  *   failed,
+ *   userOpHash,
  *   txHash,
  *   receipt,
+ *   userOpReceipt,
  *   error,
  *   reset,
  *   usage: {       ← today's usage stats
@@ -129,8 +133,10 @@ export function usePaymasterPolicy(params = {}) {
   const [pending, setPending]     = useState(false)
   const [confirmed, setConfirmed] = useState(false)
   const [failed, setFailed]       = useState(false)
+  const [userOpHash, setUserOpHash] = useState(null)
   const [txHash, setTxHash]       = useState(null)
   const [receipt, setReceipt]     = useState(null)
+  const [userOpReceipt, setUserOpReceipt] = useState(null)
   const [error, setError]         = useState(null)
 
   // -----------------------------------------------------------------
@@ -244,8 +250,10 @@ export function usePaymasterPolicy(params = {}) {
       setConfirmed(false)
       setFailed(false)
       setError(null)
+      setUserOpHash(null)
       setTxHash(null)
       setReceipt(null)
+      setUserOpReceipt(null)
 
       try {
         let calldata = data ?? '0x'
@@ -253,51 +261,35 @@ export function usePaymasterPolicy(params = {}) {
           calldata = encodeFunctionData({ abi, functionName, args })
         }
 
-        // Check maxGasPerTx via gas estimation if policy has a limit
+        // Enforce maxGasPerTx. If estimation fails the send fails too: the
+        // limit can't be checked, and the bundler would reject the same UserOp.
         if (policy?.maxGasPerTx) {
-          try {
-            const gasEstimate = await smartAccountClient.estimateGas({
-              to, data: calldata, value,
-            })
-            if (BigInt(gasEstimate) > policy.maxGasPerTx) {
-              throw new Error(
-                `Transaction exceeds max gas limit: estimated ${gasEstimate}, max ${policy.maxGasPerTx}`
-              )
-            }
-          } catch (estimateErr) {
-            if (estimateErr.message?.includes('exceeds max gas')) throw estimateErr
-            // If estimation itself fails for other reasons, proceed (bundler will catch it)
+          const { callGasLimit } = await smartAccountClient.estimateUserOperationGas({
+            calls: [{ to, data: calldata, value }],
+          })
+          if (callGasLimit > policy.maxGasPerTx) {
+            throw new Error(
+              `Transaction exceeds max gas limit: estimated ${callGasLimit}, max ${policy.maxGasPerTx}`
+            )
           }
         }
 
-        const hash = await smartAccountClient.sendTransaction({
-          to, data: calldata, value,
-        })
+        // Submit the UserOp and read the outcome from its own receipt.
+        const result = await sendAndConfirm(smartAccountClient, [{ to, data: calldata, value }], setUserOpHash)
 
-        setTxHash(hash)
+        setTxHash(result.txHash)
+        setReceipt(result.receipt)
+        setUserOpReceipt(result.userOpReceipt)
 
-        const txReceipt = await smartAccountClient.waitForTransactionReceipt({ hash })
+        // Count what this UserOp cost, not the whole bundle. A reverted UserOp
+        // still costs the sponsor gas, so it counts too.
+        incrementUsage(BigInt(result.userOpReceipt.actualGasCost ?? 0n))
 
-        if (txReceipt.status === 'reverted') {
-          setFailed(true)
-          setError('Transaction was reverted on-chain.')
-          setReceipt(txReceipt)
-          return null
-        }
+        if (!result.success) throw revertedError(result.userOpReceipt)
 
-        // Record gas used for daily tracking
-        let gasWeiUsed = 0n
-        try {
-          if (txReceipt.gasUsed && txReceipt.effectiveGasPrice) {
-            gasWeiUsed = BigInt(txReceipt.gasUsed) * BigInt(txReceipt.effectiveGasPrice)
-          }
-        } catch { /* ignore */ }
-        incrementUsage(gasWeiUsed)
-
-        setReceipt(txReceipt)
         setConfirmed(true)
 
-        return hash
+        return result.txHash
 
       } catch (err) {
         const structured = parseAAError(err)
@@ -316,8 +308,10 @@ export function usePaymasterPolicy(params = {}) {
     setPending(false)
     setConfirmed(false)
     setFailed(false)
+    setUserOpHash(null)
     setTxHash(null)
     setReceipt(null)
+    setUserOpReceipt(null)
     setError(null)
   }, [])
 
@@ -326,8 +320,10 @@ export function usePaymasterPolicy(params = {}) {
     pending,
     confirmed,
     failed,
+    userOpHash,
     txHash,
     receipt,
+    userOpReceipt,
     error,
     reset,
     usage,

@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react'
 import { encodeFunctionData } from 'viem'
 import { useERC4337 } from '../providers/ChainProvider.jsx'
 import { parseAAError } from '../utils/errors.js'
+import { sendAndConfirm, revertedError } from '../utils/userOperation.js'
 
 /**
  * useTransaction
@@ -18,8 +19,10 @@ import { parseAAError } from '../utils/errors.js'
  *   pending,        ← true while UserOp is being submitted
  *   confirmed,      ← true once tx is mined
  *   failed,         ← true if tx reverted or was rejected
- *   txHash,
- *   receipt,
+ *   userOpHash,     ← set as soon as the bundler accepts the UserOp
+ *   txHash,         ← set once it is mined
+ *   receipt,        ← receipt of the transaction that carried the UserOp
+ *   userOpReceipt,  ← the UserOp's own receipt (success, actualGasCost, logs)
  *   error,
  *   reset
  * }
@@ -45,8 +48,10 @@ export function useTransaction(params = {}) {
   const [pending, setPending]       = useState(false)
   const [confirmed, setConfirmed]   = useState(false)
   const [failed, setFailed]         = useState(false)
+  const [userOpHash, setUserOpHash] = useState(null)
   const [txHash, setTxHash]         = useState(null)
   const [receipt, setReceipt]       = useState(null)
+  const [userOpReceipt, setUserOpReceipt] = useState(null)
   const [error, setError]           = useState(null)
 
   /**
@@ -75,8 +80,10 @@ export function useTransaction(params = {}) {
       setConfirmed(false)
       setFailed(false)
       setError(null)
+      setUserOpHash(null)
       setTxHash(null)
       setReceipt(null)
+      setUserOpReceipt(null)
 
       try {
         // Build calldata: prefer explicit data, fallback to ABI encoding
@@ -85,30 +92,18 @@ export function useTransaction(params = {}) {
           calldata = encodeFunctionData({ abi, functionName, args })
         }
 
-        // Send via SmartAccountClient — this builds + sponsors + submits the UserOp
-        const hash = await smartAccountClient.sendTransaction({
-          to,
-          data: calldata,
-          value,
-        })
+        // Submit the UserOp and read the outcome from its own receipt.
+        const result = await sendAndConfirm(smartAccountClient, [{ to, data: calldata, value }], setUserOpHash)
 
-        setTxHash(hash)
+        setTxHash(result.txHash)
+        setReceipt(result.receipt)
+        setUserOpReceipt(result.userOpReceipt)
 
-        // Wait for on-chain confirmation
-        const txReceipt = await smartAccountClient.waitForTransactionReceipt({ hash })
+        if (!result.success) throw revertedError(result.userOpReceipt)
 
-        // Check if the tx was reverted on-chain
-        if (txReceipt.status === 'reverted') {
-          setFailed(true)
-          setError('Transaction was reverted on-chain.')
-          setReceipt(txReceipt)
-          return null
-        }
-
-        setReceipt(txReceipt)
         setConfirmed(true)
 
-        return hash
+        return result.txHash
 
       } catch (err) {
         const structured = parseAAError(err)
@@ -127,8 +122,10 @@ export function useTransaction(params = {}) {
     setPending(false)
     setConfirmed(false)
     setFailed(false)
+    setUserOpHash(null)
     setTxHash(null)
     setReceipt(null)
+    setUserOpReceipt(null)
     setError(null)
   }, [])
 
@@ -137,8 +134,10 @@ export function useTransaction(params = {}) {
     pending,
     confirmed,
     failed,
+    userOpHash,
     txHash,
     receipt,
+    userOpReceipt,
     error,
     reset,
   }

@@ -1,4 +1,5 @@
 import { encodeFunctionData, createPublicClient, http } from 'viem'
+import { sendAndConfirm, revertedError } from './userOperation.js'
 
 /**
  * createContractClient
@@ -20,6 +21,7 @@ import { encodeFunctionData, createPublicClient, http } from 'viem'
  * @returns {object} {
  *   read,    ← proxy: contract.read.functionName(args) → Promise<result>
  *   write,   ← proxy: contract.write.functionName(args, options?) → Promise<txHash>
+ *              (throws an ERC4337Error if the call reverts on-chain)
  *   address,
  *   abi,
  * }
@@ -84,7 +86,7 @@ export function createContractClient({
   })
 
   // -----------------------------------------------------------------
-  // write proxy — routes any property access to smartAccountClient.sendTransaction
+  // write proxy — sends any property access as a UserOperation
   // -----------------------------------------------------------------
   const write = new Proxy({}, {
     get(_, functionName) {
@@ -97,11 +99,13 @@ export function createContractClient({
 
         const calldata = encodeFunctionData({ abi, functionName, args })
 
-        return smartAccountClient.sendTransaction({
-          to: address,
-          data: calldata,
-          value: options.value ?? 0n,
-        })
+        const result = await sendAndConfirm(smartAccountClient, [
+          { to: address, data: calldata, value: options.value ?? 0n },
+        ])
+
+        if (!result.success) throw revertedError(result.userOpReceipt)
+
+        return result.txHash
       }
     },
   })

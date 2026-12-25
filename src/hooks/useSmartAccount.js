@@ -21,6 +21,9 @@ function buildPimlicoUrl(chainId, apiKey) {
  * @param {string} config.pimlicoApiKey   — from dashboard.pimlico.io
  * @param {string} config.rpcUrl          — Alchemy/Infura RPC for your chain
  * @param {object} config.chain           — viem chain object (e.g. polygonAmoy)
+ * @param {string} [config.sponsorshipPolicyId] — Pimlico sponsorship policy (sp_...), enforced server-side
+ * @param {string} [config.bundlerUrl]    — your own proxy URL; with paymasterUrl, no API key is needed in the browser
+ * @param {string} [config.paymasterUrl]  — your own proxy URL
  *
  * @returns {object} {
  *   login, logout, authenticated, user,
@@ -40,6 +43,7 @@ export function useSmartAccount({
   paymaster = 'pimlico',
   bundlerUrl = null,
   paymasterUrl = null,
+  sponsorshipPolicyId = null,
   rpcUrl,
   chain,
 }) {
@@ -189,6 +193,10 @@ export function useSmartAccount({
         chain,
         bundlerTransport: http(resolvedBundlerUrl),
         ...(paymasterObj ? { paymaster: paymasterObj } : {}),
+        // Limits in this policy are enforced by Pimlico, not by the browser
+        ...(paymaster === 'pimlico' && sponsorshipPolicyId
+          ? { paymasterContext: { sponsorshipPolicyId } }
+          : {}),
         // userOperation config: tell paymaster to sponsor everything
         userOperation: {
           estimateFeesPerGas: async () => {
@@ -228,6 +236,7 @@ export function useSmartAccount({
     paymaster,
     resolvedBundlerUrl,
     resolvedPaymasterUrl,
+    sponsorshipPolicyId,
   ])
 
   useEffect(() => {
