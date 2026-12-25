@@ -152,6 +152,16 @@ test('sponsorshipPolicyId: rejected for a paymaster that would ignore it', () =>
   assert.doesNotThrow(() => make({ paymaster: 'alchemy' }))
 })
 
+test('useSmartAccount: reports a bad sponsorship config before login', () => {
+  const render = (paymaster) => getHook(() => pkg.useSmartAccount({
+    chain: pkg.polygonAmoy, rpcUrl: 'https://rpc', paymaster, sponsorshipPolicyId: 'sp_x',
+  }))
+  const bad = render('alchemy')
+  assert.equal(bad.authenticated, false)
+  assert.match(bad.error, /only works with the 'pimlico' paymaster/)
+  assert.equal(render('pimlico').error, null)
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   let timer

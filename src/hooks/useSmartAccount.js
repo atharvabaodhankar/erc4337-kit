@@ -88,7 +88,23 @@ export function useSmartAccount({
     return null
   }, [paymasterUrl, paymaster, pimlicoApiKey, chain?.id, rpcUrl])
 
+  // Checked on render, not during init, so a bad setup shows up before login
+  const configError = useMemo(() => {
+    try {
+      assertSponsorshipConfig({ paymaster, sponsorshipPolicyId })
+      return null
+    } catch (err) {
+      return err.message
+    }
+  }, [paymaster, sponsorshipPolicyId])
+
+  useEffect(() => {
+    if (configError) console.error(configError)
+  }, [configError])
+
   const initSmartAccount = useCallback(async () => {
+    if (configError) return
+
     // Guard: only proceed when Privy is fully ready and user is logged in
     if (!authenticated || !ready || !chain || !rpcUrl) return
 
@@ -150,8 +166,6 @@ export function useSmartAccount({
       if (!resolvedBundlerUrl) {
         throw new Error(`[erc4337-kit] Configuration error: bundler '${bundler}' requires a valid API key or bundlerUrl override`)
       }
-
-      assertSponsorshipConfig({ paymaster, sponsorshipPolicyId })
 
       let paymasterObj = null
       let pimlicoInstance = null
@@ -240,6 +254,7 @@ export function useSmartAccount({
     resolvedBundlerUrl,
     resolvedPaymasterUrl,
     sponsorshipPolicyId,
+    configError,
   ])
 
   useEffect(() => {
@@ -269,6 +284,6 @@ export function useSmartAccount({
     paymasterClient,
     isReady: !!smartAccountClient && !!smartAccountAddress,
     isLoading,
-    error,
+    error: configError ?? error,
   }
 }
