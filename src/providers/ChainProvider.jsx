@@ -38,6 +38,7 @@ function ERC4337ProviderInner({
   paymaster,
   bundlerUrl,
   paymasterUrl,
+  sponsorshipPolicyId,
   children,
 }) {
   const smartAccount = useSmartAccount({
@@ -50,6 +51,7 @@ function ERC4337ProviderInner({
     paymaster,
     bundlerUrl,
     paymasterUrl,
+    sponsorshipPolicyId,
   })
 
   const balance = useBalance({
@@ -68,6 +70,7 @@ function ERC4337ProviderInner({
     paymaster,
     bundlerUrl,
     paymasterUrl,
+    sponsorshipPolicyId,
     smartAccount,
     balance,
   }
@@ -100,6 +103,7 @@ function ERC4337ProviderInner({
  * @param {string}   [props.paymaster]     — 'pimlico' | 'alchemy' (default: 'pimlico')
  * @param {string}   [props.bundlerUrl]    — Optional custom bundler RPC endpoint
  * @param {string}   [props.paymasterUrl]  — Optional custom paymaster RPC endpoint
+ * @param {string}   [props.sponsorshipPolicyId] — Optional Pimlico sponsorship policy ID (sp_...)
  * @param {node}     props.children
  */
 export function ChainProvider({
@@ -115,6 +119,7 @@ export function ChainProvider({
   paymaster = 'pimlico',
   bundlerUrl = null,
   paymasterUrl = null,
+  sponsorshipPolicyId = null,
   children,
 }) {
   const wagmiConfig = createConfig({
@@ -156,6 +161,7 @@ export function ChainProvider({
             paymaster={paymaster}
             bundlerUrl={bundlerUrl}
             paymasterUrl={paymasterUrl}
+            sponsorshipPolicyId={sponsorshipPolicyId}
           >
             {children}
           </ERC4337ProviderInner>

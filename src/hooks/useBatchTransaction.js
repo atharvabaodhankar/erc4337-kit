@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react'
 import { encodeFunctionData } from 'viem'
 import { useERC4337 } from '../providers/ChainProvider.jsx'
 import { parseAAError } from '../utils/errors.js'
+import { sendAndConfirm, revertedError } from '../utils/userOperation.js'
 
 /**
  * useBatchTransaction
@@ -18,8 +19,10 @@ import { parseAAError } from '../utils/errors.js'
  *   pending,
  *   confirmed,
  *   failed,
- *   txHash,
- *   receipt,
+ *   userOpHash,     ← set as soon as the bundler accepts the UserOp
+ *   txHash,         ← set once it is mined
+ *   receipt,        ← receipt of the transaction that carried the UserOp
+ *   userOpReceipt,  ← the UserOp's own receipt (success, actualGasCost, logs)
  *   error,
  *   reset
  * }
@@ -51,8 +54,10 @@ export function useBatchTransaction(params = {}) {
   const [pending, setPending]       = useState(false)
   const [confirmed, setConfirmed]   = useState(false)
   const [failed, setFailed]         = useState(false)
+  const [userOpHash, setUserOpHash] = useState(null)
   const [txHash, setTxHash]         = useState(null)
   const [receipt, setReceipt]       = useState(null)
+  const [userOpReceipt, setUserOpReceipt] = useState(null)
   const [error, setError]           = useState(null)
 
   /**
@@ -89,8 +94,10 @@ export function useBatchTransaction(params = {}) {
       setConfirmed(false)
       setFailed(false)
       setError(null)
+      setUserOpHash(null)
       setTxHash(null)
       setReceipt(null)
+      setUserOpReceipt(null)
 
       try {
         // Build calldata for each transaction
@@ -102,30 +109,20 @@ export function useBatchTransaction(params = {}) {
           return { to, data: calldata, value }
         })
 
-        // sendCalls is the ERC-4337 batch method on SmartAccountClient.
-        // It packs all calls into a single UserOperation using the smart
-        // account's executeBatch (or equivalent) entry point function.
-        // One signature. One gas estimate. One bundler submission.
-        const hash = await smartAccountClient.sendUserOperation({
-          calls,
-        })
+        // All calls go in one UserOperation via the account's executeBatch:
+        // one signature, one gas estimate, one bundler submission.
+        // Submit it and read the outcome from its own receipt.
+        const result = await sendAndConfirm(smartAccountClient, calls, setUserOpHash)
 
-        setTxHash(hash)
+        setTxHash(result.txHash)
+        setReceipt(result.receipt)
+        setUserOpReceipt(result.userOpReceipt)
 
-        // Wait for on-chain confirmation
-        const txReceipt = await smartAccountClient.waitForTransactionReceipt({ hash })
+        if (!result.success) throw revertedError(result.userOpReceipt)
 
-        if (txReceipt.status === 'reverted') {
-          setFailed(true)
-          setError('Batch transaction was reverted on-chain.')
-          setReceipt(txReceipt)
-          return null
-        }
-
-        setReceipt(txReceipt)
         setConfirmed(true)
 
-        return hash
+        return result.txHash
 
       } catch (err) {
         const structured = parseAAError(err)
@@ -144,8 +141,10 @@ export function useBatchTransaction(params = {}) {
     setPending(false)
     setConfirmed(false)
     setFailed(false)
+    setUserOpHash(null)
     setTxHash(null)
     setReceipt(null)
+    setUserOpReceipt(null)
     setError(null)
   }, [])
 
@@ -154,8 +153,10 @@ export function useBatchTransaction(params = {}) {
     pending,
     confirmed,
     failed,
+    userOpHash,
     txHash,
     receipt,
+    userOpReceipt,
     error,
     reset,
   }

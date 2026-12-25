@@ -5,6 +5,7 @@ import { createSmartAccountClient } from 'permissionless'
 import { toSimpleSmartAccount } from 'permissionless/accounts'
 import { createPimlicoClient } from 'permissionless/clients/pimlico'
 import { entryPoint07Address, createPaymasterClient } from 'viem/account-abstraction'
+import { assertSponsorshipConfig } from '../utils/config.js'
 
 // Internal helper — builds the Pimlico endpoint URL from chain ID
 function buildPimlicoUrl(chainId, apiKey) {
@@ -21,6 +22,9 @@ function buildPimlicoUrl(chainId, apiKey) {
  * @param {string} config.pimlicoApiKey   — from dashboard.pimlico.io
  * @param {string} config.rpcUrl          — Alchemy/Infura RPC for your chain
  * @param {object} config.chain           — viem chain object (e.g. polygonAmoy)
+ * @param {string} [config.sponsorshipPolicyId] — Pimlico sponsorship policy (sp_...), enforced server-side
+ * @param {string} [config.bundlerUrl]    — your own proxy URL; with paymasterUrl, no API key is needed in the browser
+ * @param {string} [config.paymasterUrl]  — your own proxy URL
  *
  * @returns {object} {
  *   login, logout, authenticated, user,
@@ -40,6 +44,7 @@ export function useSmartAccount({
   paymaster = 'pimlico',
   bundlerUrl = null,
   paymasterUrl = null,
+  sponsorshipPolicyId = null,
   rpcUrl,
   chain,
 }) {
@@ -83,7 +88,23 @@ export function useSmartAccount({
     return null
   }, [paymasterUrl, paymaster, pimlicoApiKey, chain?.id, rpcUrl])
 
+  // Checked on render, not during init, so a bad setup shows up before login
+  const configError = useMemo(() => {
+    try {
+      assertSponsorshipConfig({ paymaster, sponsorshipPolicyId })
+      return null
+    } catch (err) {
+      return err.message
+    }
+  }, [paymaster, sponsorshipPolicyId])
+
+  useEffect(() => {
+    if (configError) console.error(configError)
+  }, [configError])
+
   const initSmartAccount = useCallback(async () => {
+    if (configError) return
+
     // Guard: only proceed when Privy is fully ready and user is logged in
     if (!authenticated || !ready || !chain || !rpcUrl) return
 
@@ -189,6 +210,10 @@ export function useSmartAccount({
         chain,
         bundlerTransport: http(resolvedBundlerUrl),
         ...(paymasterObj ? { paymaster: paymasterObj } : {}),
+        // Limits in this policy are enforced by Pimlico, not by the browser
+        ...(sponsorshipPolicyId
+          ? { paymasterContext: { sponsorshipPolicyId } }
+          : {}),
         // userOperation config: tell paymaster to sponsor everything
         userOperation: {
           estimateFeesPerGas: async () => {
@@ -228,6 +253,8 @@ export function useSmartAccount({
     paymaster,
     resolvedBundlerUrl,
     resolvedPaymasterUrl,
+    sponsorshipPolicyId,
+    configError,
   ])
 
   useEffect(() => {
@@ -257,6 +284,6 @@ export function useSmartAccount({
     paymasterClient,
     isReady: !!smartAccountClient && !!smartAccountAddress,
     isLoading,
-    error,
+    error: configError ?? error,
   }
 }

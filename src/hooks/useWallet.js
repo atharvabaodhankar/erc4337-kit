@@ -126,6 +126,7 @@ export function useWallet(config = {}) {
     paymaster,
     bundlerUrl,
     paymasterUrl,
+    sponsorshipPolicyId,
     rpcUrl,
     chain,
   } = config
@@ -138,6 +139,7 @@ export function useWallet(config = {}) {
     paymaster,
     bundlerUrl,
     paymasterUrl,
+    sponsorshipPolicyId,
     rpcUrl,
     chain,
   })

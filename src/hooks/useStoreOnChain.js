@@ -1,7 +1,8 @@
 import { useState, useCallback } from 'react'
-import { encodeFunctionData, createPublicClient, http } from 'viem'
+import { encodeFunctionData } from 'viem'
 import { useERC4337 } from '../providers/ChainProvider.jsx'
 import { parseAAError } from '../utils/errors.js'
+import { sendAndConfirm, revertedError, extractRecordId } from '../utils/userOperation.js'
 
 /**
  * useStoreOnChain
@@ -18,7 +19,7 @@ import { parseAAError } from '../utils/errors.js'
  * @returns {object} {
  *   submit(args),   ← call this with your function arguments as an array
  *   txHash,
- *   recordId,       ← decoded from logs if contract returns bytes32
+ *   recordId,       ← ID from the contract's RecordStored event (or its first indexed event argument)
  *   isLoading,
  *   isSuccess,
  *   error,
@@ -42,8 +43,6 @@ export function useStoreOnChain(params = {}) {
   const contractAddress = params?.contractAddress
   const abi = params?.abi
   const functionName = params?.functionName
-  const chain = context?.chain
-  const rpcUrl = context?.rpcUrl
 
   const [txHash, setTxHash] = useState(null)
   const [recordId, setRecordId] = useState(null)
@@ -74,51 +73,24 @@ export function useStoreOnChain(params = {}) {
           args,
         })
 
-        // Send gasless UserOperation via permissionless SmartAccountClient.
-        // Handles gas fee estimation, paymaster sponsorship request,
-        // EOA signature signing, and mempool bundler submission.
-        console.log('[erc4337-kit] 2. Submitting sendTransaction to smartAccountClient (triggering gasless estimate & Privy signature)...')
-        const hash = await smartAccountClient.sendTransaction({
-          to: contractAddress,
-          data: calldata,
-          value: 0n,
-        })
+        // Submit the gasless UserOperation and read the outcome from its own receipt.
+        console.log('[erc4337-kit] 2. Submitting UserOperation (gas estimate, sponsorship & Privy signature)...')
+        const result = await sendAndConfirm(
+          smartAccountClient,
+          [{ to: contractAddress, data: calldata, value: 0n }],
+          (userOpHash) => console.log('[erc4337-kit] 3. UserOperation accepted, awaiting confirmation:', userOpHash)
+        )
 
-        console.log('[erc4337-kit] 3. sendTransaction completed! Tx Hash:', hash)
-        setTxHash(hash)
+        setTxHash(result.txHash)
 
-        // Wait for on-chain block mining confirmation using dedicated public client
-        console.log('[erc4337-kit] 4. Awaiting on-chain transaction receipt via public client...')
-        const publicClient = createPublicClient({
-          chain: chain || smartAccountClient.chain,
-          transport: http(rpcUrl),
-        })
-        const txReceipt = await publicClient.waitForTransactionReceipt({
-          hash,
-        })
+        if (!result.success) throw revertedError(result.userOpReceipt)
 
-        console.log('[erc4337-kit] 5. Transaction confirmed on-chain! Status:', txReceipt.status)
+        console.log('[erc4337-kit] 4. Confirmed on-chain! Tx Hash:', result.txHash)
 
-        if (txReceipt.status === 'reverted') {
-          throw new Error('Transaction reverted on-chain.')
-        }
-
+        setRecordId(extractRecordId(result.userOpReceipt.logs, contractAddress))
         setIsSuccess(true)
 
-        // Attempt to decode bytes32 recordId from logs (if contract emitted it)
-        try {
-          if (txReceipt.logs && txReceipt.logs.length > 0) {
-            const firstLog = txReceipt.logs[0]
-            if (firstLog.topics && firstLog.topics.length > 1) {
-              const decodedId = firstLog.topics[1]
-              setRecordId(decodedId)
-            }
-          }
-        } catch {
-          // Log parsing failing is not a fatal error — tx already succeeded
-        }
-
-        return hash
+        return result.txHash
 
       } catch (err) {
         const structured = parseAAError(err)
@@ -129,7 +101,7 @@ export function useStoreOnChain(params = {}) {
         setIsLoading(false)
       }
     },
-    [smartAccountClient, contractAddress, abi, functionName, chain, rpcUrl]
+    [smartAccountClient, contractAddress, abi, functionName]
   )
 
   const reset = useCallback(() => {
@@ -149,36 +121,4 @@ export function useStoreOnChain(params = {}) {
     error,
     reset,
   }
-}
-
-// -----------------------------------------------------------------
-// Internal: parse common ERC-4337 / Pimlico errors into human messages
-// These are the exact errors you hit during ProofChain development
-// -----------------------------------------------------------------
-function parseError(err) {
-  const msg = err?.message || err?.toString() || 'Unknown error'
-
-  if (msg.includes('AA21')) {
-    return 'Paymaster rejected: your Pimlico API key may be invalid or the policy does not cover this chain.'
-  }
-  if (msg.includes('AA31')) {
-    return 'Paymaster out of funds. Check your Pimlico dashboard deposit balance.'
-  }
-  if (msg.includes('AA23') || msg.includes('invalid signature')) {
-    return 'Wallet signature failed. Try logging out and back in.'
-  }
-  if (msg.includes('gas') && msg.includes('too low')) {
-    return 'Gas estimate too low. The contract function may be too expensive for the paymaster policy.'
-  }
-  if (msg.includes('nonce')) {
-    return 'Nonce error. A previous transaction may still be pending — wait a moment and retry.'
-  }
-  if (msg.includes('user rejected') || msg.includes('User rejected')) {
-    return 'Transaction was cancelled.'
-  }
-  if (msg.includes('fetch') || msg.includes('network')) {
-    return 'Network error. Check your RPC URL and Pimlico API key.'
-  }
-
-  return msg
 }
