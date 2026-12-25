@@ -440,7 +440,7 @@ A full template with events, verification, and submitter indexing is included at
 | `rpcUrl` | `string` | Yes | — | Alchemy / Infura RPC URL |
 | `loginMethods` | `string[]` | No | `['google', 'email']` | Privy login methods |
 | `appearance` | `object` | No | `{ theme: 'light' }` | Privy modal appearance |
-| `sponsorshipPolicyId` | `string` | No | — | Pimlico sponsorship policy (`sp_...`), enforced server-side |
+| `sponsorshipPolicyId` | `string` | No | — | Pimlico sponsorship policy (`sp_...`), enforced server-side. Errors if `paymaster` is not `'pimlico'` |
 | `bundlerUrl` / `paymasterUrl` | `string` | No | — | Your own proxy endpoints; when both are set, no Pimlico key is needed in the browser |
 
 ---

@@ -1,4 +1,18 @@
 /**
+ * assertSponsorshipConfig (internal)
+ *
+ * sponsorshipPolicyId is a Pimlico feature. Ignoring it for another paymaster
+ * would leave the developer believing a spending limit is active when it isn't.
+ */
+export function assertSponsorshipConfig({ paymaster, sponsorshipPolicyId }) {
+  if (sponsorshipPolicyId && paymaster !== 'pimlico') {
+    throw new Error(
+      `[erc4337-kit] Configuration error: sponsorshipPolicyId only works with the 'pimlico' paymaster, but paymaster is '${paymaster}'. Its limits would not be enforced.`
+    )
+  }
+}
+
+/**
  * createERC4337Config
  *
  * Creates a reusable, portable config object that can be passed to any
@@ -58,6 +72,7 @@ export function createERC4337Config({
   if (!rpcUrl) {
     throw new Error('[erc4337-kit] createERC4337Config: `rpcUrl` is required')
   }
+  assertSponsorshipConfig({ paymaster, sponsorshipPolicyId })
 
   return {
     chain,

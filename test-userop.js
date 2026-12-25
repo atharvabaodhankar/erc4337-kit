@@ -146,6 +146,12 @@ test('createERC4337Config: passes sponsorshipPolicyId through', () => {
   assert.equal(config.sponsorshipPolicyId, 'sp_x')
 })
 
+test('sponsorshipPolicyId: rejected for a paymaster that would ignore it', () => {
+  const make = (options) => pkg.createERC4337Config({ chain: pkg.polygonAmoy, rpcUrl: 'https://rpc', ...options })
+  assert.throws(() => make({ paymaster: 'alchemy', sponsorshipPolicyId: 'sp_x' }), /only works with the 'pimlico' paymaster/)
+  assert.doesNotThrow(() => make({ paymaster: 'alchemy' }))
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   let timer

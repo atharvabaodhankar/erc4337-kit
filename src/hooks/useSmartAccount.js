@@ -5,6 +5,7 @@ import { createSmartAccountClient } from 'permissionless'
 import { toSimpleSmartAccount } from 'permissionless/accounts'
 import { createPimlicoClient } from 'permissionless/clients/pimlico'
 import { entryPoint07Address, createPaymasterClient } from 'viem/account-abstraction'
+import { assertSponsorshipConfig } from '../utils/config.js'
 
 // Internal helper — builds the Pimlico endpoint URL from chain ID
 function buildPimlicoUrl(chainId, apiKey) {
@@ -150,6 +151,8 @@ export function useSmartAccount({
         throw new Error(`[erc4337-kit] Configuration error: bundler '${bundler}' requires a valid API key or bundlerUrl override`)
       }
 
+      assertSponsorshipConfig({ paymaster, sponsorshipPolicyId })
+
       let paymasterObj = null
       let pimlicoInstance = null
 
@@ -194,7 +197,7 @@ export function useSmartAccount({
         bundlerTransport: http(resolvedBundlerUrl),
         ...(paymasterObj ? { paymaster: paymasterObj } : {}),
         // Limits in this policy are enforced by Pimlico, not by the browser
-        ...(paymaster === 'pimlico' && sponsorshipPolicyId
+        ...(sponsorshipPolicyId
           ? { paymasterContext: { sponsorshipPolicyId } }
           : {}),
         // userOperation config: tell paymaster to sponsor everything
